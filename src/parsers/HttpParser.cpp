@@ -1,7 +1,7 @@
 #include "../config/Configuration.h"
 #include "../data/DataProcessing.h"
 
-#define HTTP_RX_RESERVE_SIZE 1024
+#define HTTP_RX_RESERVE_SIZE 2560
 
 static bool httpLinkUp = false;
 static unsigned long httpLastRxTime = 0;
