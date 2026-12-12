@@ -530,7 +530,17 @@ document.getElementById('rebootBtn').addEventListener('click', async () => {
                     label: "Query Period (ms)",
                     max_length : 26,
                     description: "The period in milliseconds for querying the HTTP server."
-                }              
+                },
+                user: {
+                    label: "HTTP User",
+                    max_length : 40,
+                    description: "The username for HTTP authentication (if required)."
+                },
+                password: {
+                    label: "HTTP Password",
+                    max_length : 240,
+                    description: "The password for HTTP authentication (if required)."
+                }            
             },
    
             json: {

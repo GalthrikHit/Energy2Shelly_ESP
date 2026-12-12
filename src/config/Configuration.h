@@ -266,6 +266,9 @@ extern const char* configPath;
 #define energy_out_path (config_doc["json"]["energy_out_path"]|"")
 
 #define http_server (config_doc["http"]["server_ip"]|"")
+#define http_password (config_doc["http"]["password"]|"")
+#define http_user (config_doc["http"]["user"]|"")
+
 #define query_period_http_u32 (config_doc["http"]["query_period"].as<uint32_t>())
 
 // Shelly device settings
