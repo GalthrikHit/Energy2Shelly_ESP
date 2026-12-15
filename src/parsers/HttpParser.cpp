@@ -1,160 +1,282 @@
 #include "../config/Configuration.h"
 #include "../data/DataProcessing.h"
 
-#define HTTP_RX_RESERVE_SIZE 2560
+#ifdef ESP8266
+  #include <ESPAsyncTCP.h>
+#else
+  #include <AsyncTCP.h>
+#endif
 
-static bool httpLinkUp = false;
-static unsigned long httpLastRxTime = 0;
-static String httpRxBuf;
-static int httpBraceDepth = 0;
-static bool httpInString = false;
-static bool httpEscapeNext = false;
+#define HTTP_RX_MAX_SIZE 2560
+#define HTTP_TX_MAX_SIZE 512
 
-static inline void resetRxState() {
-  httpRxBuf.reserve(HTTP_RX_RESERVE_SIZE);
-  httpRxBuf.remove(0);
-  httpBraceDepth = 0;
-  httpInString = false;
-  httpEscapeNext = false;
-}
+static AsyncClient* asyncHttpClient = nullptr;
+static bool httpRequestInFlight = false;
+static unsigned long httpRequestStartTime = 0;
 
-static void parseHttpPayload() {
-  if (httpRxBuf.length() == 0) return;
+// Persistent buffer allocated once while HTTP mode is active
+static char* httpRxBuf = nullptr;
+static size_t httpRxLen = 0;
 
-  JsonDocument json;
-  DeserializationError err = deserializeJson(json, httpRxBuf);
+static char parsedHost[64];
+static char parsedPath[192];
+static uint16_t parsedPort = 80;
 
-  resetRxState();
+// Zero-allocation Base64 encoder stored in PROGMEM
+static const char B64_CHARS[] PROGMEM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-  if (err) {
-    DEBUG_SERIAL.printf_P(PSTR("HTTP JSON parse error: %s\r\n"), err.c_str());
-    return;
-  }
+static size_t encodeBase64(const uint8_t* input, size_t inputLen, char* output, size_t outputMaxLen) {
+    size_t i = 0, j = 0;
+    uint8_t charArray3[3];
+    uint8_t charArray4[4];
 
-  if (strcmp(power_path, "") == 0) {
-    DEBUG_SERIAL.println(F("HTTP query: no JSONPath for power data provided"));
-  } else {
-    setJsonPathPower(json);
-  }
-}
+    while (inputLen--) {
+        charArray3[i++] = *(input++);
+        if (i == 3) {
+            charArray4[0] = (charArray3[0] & 0xfc) >> 2;
+            charArray4[1] = ((charArray3[0] & 0x03) << 4) + ((charArray3[1] & 0xf0) >> 4);
+            charArray4[2] = ((charArray3[1] & 0x0f) << 2) + ((charArray3[2] & 0xc0) >> 6);
+            charArray4[3] = charArray3[2] & 0x3f;
 
-// Optional: Call when switching away from HTTP at runtime to release the 1 KB buffer
-void resetHttpParser() {
-  if (httpLinkUp) {
-    http->end();
-    httpLinkUp = false;
-  }
-  httpRxBuf = String();
-  httpBraceDepth = 0;
-  httpInString = false;
-  httpEscapeNext = false;
-}
-
-// 1. Place ahead of queryHTTP() in loop() — runs on every loop iteration
-bool pollingHttp() {
-  if (!httpLinkUp) {
-    return false;
-  }
-
-  WiFiClient *sock = http->getStreamPtr();
-  bool gotNewData = false;
-
-  while (sock && sock->available()) {
-    char c = sock->read();
-    httpLastRxTime = millis();
-
-    // Skip SSE prefixes ("data: ") or HTTP chunked-encoding hex headers before '{'
-    if (httpBraceDepth == 0 && c != '{') {
-      continue;
-    }
-
-    // Prevent heap reallocation beyond the reserved 1024-byte block
-    if (httpRxBuf.length() >= HTTP_RX_RESERVE_SIZE) {
-      DEBUG_SERIAL.println(F("HTTP buffer overflow, resetting"));
-      resetRxState();
-      continue;
-    }
-
-    httpRxBuf += c;
-
-    if (httpEscapeNext) {
-      httpEscapeNext = false;
-    } else if (c == '\\' && httpInString) {
-      httpEscapeNext = true;
-    } else if (c == '"') {
-      httpInString = !httpInString;
-    } else if (!httpInString) {
-      if (c == '{') {
-        httpBraceDepth++;
-      } else if (c == '}') {
-        httpBraceDepth--;
-        if (httpBraceDepth == 0) {
-          parseHttpPayload();
-          gotNewData = true;
+            for (i = 0; i < 4; i++) {
+                if (j + 1 >= outputMaxLen) { output[j] = '\0'; return j; }
+                output[j++] = pgm_read_byte(&B64_CHARS[charArray4[i]]);
+            }
+            i = 0;
         }
-      }
     }
-  }
 
-  // Clean up immediately when a one-shot server closes the connection
-  if (!http->connected() && (!sock || !sock->available())) {
-    if (httpRxBuf.length() > 0) {
-      parseHttpPayload();
-      gotNewData = true;
+    if (i) {
+        for (size_t k = i; k < 3; k++) charArray3[k] = '\0';
+
+        charArray4[0] = (charArray3[0] & 0xfc) >> 2;
+        charArray4[1] = ((charArray3[0] & 0x03) << 4) + ((charArray3[1] & 0xf0) >> 4);
+        charArray4[2] = ((charArray3[1] & 0x0f) << 2) + ((charArray3[2] & 0xc0) >> 6);
+        charArray4[3] = charArray3[2] & 0x3f;
+
+        for (size_t k = 0; k < i + 1; k++) {
+            if (j + 1 >= outputMaxLen) { output[j] = '\0'; return j; }
+            output[j++] = pgm_read_byte(&B64_CHARS[charArray4[k]]);
+        }
+        while (i++ < 3) {
+            if (j + 1 >= outputMaxLen) { output[j] = '\0'; return j; }
+            output[j++] = '=';
+        }
     }
-    http->end();
-    httpLinkUp = false;
-  }
 
-  return gotNewData;
+    output[j] = '\0';
+    return j;
 }
 
-// 2. Called periodically (e.g., every 10s) after pollingHttp()
-void queryHTTP() {
-  static unsigned long lastQueryCall = 0;
-  unsigned long now = millis();
-  unsigned long detectedInterval = (lastQueryCall > 0) ? (now - lastQueryCall) : 10000UL;
-  lastQueryCall = now;
-
-  // Keeps persistent streams alive if data arrived within 2.5x the actual call interval (min 15s)
-  unsigned long stallTimeout = max(15000UL, detectedInterval * 2 + detectedInterval / 2);
-
-  if (httpLinkUp && http->connected() && (now - httpLastRxTime < stallTimeout)) {
-    return;
-  }
-
-  if (httpLinkUp) {
-    DEBUG_SERIAL.println(F("HTTP stream stalled or closed, reconnecting..."));
-  } else {
-    DEBUG_SERIAL.println(F("Querying HTTP source"));
-  }
-
-  http->end();
-  resetRxState();
-
-  http->useHTTP10(false);
-  http->setReuse(true);
-  http->begin(wifi_client, http_server);
-
-  if (strlen(http_password) > 0) {
-    if (strlen(http_user) == 0 || strcasecmp(http_user, "token") == 0) {
-      char authHeader[sizeof(http_password) + 8];
-      snprintf_P(authHeader, sizeof(authHeader), PSTR("Bearer %s"), http_password);
-      http->addHeader(F("Authorization"), authHeader);
-    } else {
-      http->setAuthorization(http_user, http_password);
+static inline void resetRxBuffer() {
+    httpRxLen = 0;
+    if (httpRxBuf != nullptr) {
+        httpRxBuf[0] = '\0';
     }
-  }
+}
 
-  http->setTimeout(2000);
+static inline void freeRxBuffer() {
+    if (httpRxBuf != nullptr) {
+        delete[] httpRxBuf;
+        httpRxBuf = nullptr;
+    }
+    httpRxLen = 0;
+}
 
-  int httpCode = http->GET();
-  if (httpCode == HTTP_CODE_OK) {
-    httpLinkUp = true;
-    httpLastRxTime = millis();
-  } else {
-    DEBUG_SERIAL.printf_P(PSTR("HTTP query failed, code: %d\r\n"), httpCode);
-    http->end();
-    httpLinkUp = false;
-  }
+// Parse URL into host, port, and path without heap allocations
+static bool parseHttpUrl(const char* url) {
+    if (url == nullptr || url[0] == '\0') return false;
+
+    const char* p = url;
+    if (strncmp_P(p, PSTR("http://"), 7) == 0) {
+        p += 7;
+    } else if (strncmp_P(p, PSTR("https://"), 8) == 0) {
+        DEBUG_SERIAL.println(F("AsyncHTTP: HTTPS is not supported"));
+        return false;
+    }
+
+    const char* slash = strchr(p, '/');
+    size_t hostPortLen = slash ? (size_t)(slash - p) : strlen(p);
+
+    if (slash) {
+        strncpy(parsedPath, slash, sizeof(parsedPath) - 1);
+        parsedPath[sizeof(parsedPath) - 1] = '\0';
+    } else {
+        strcpy_P(parsedPath, PSTR("/"));
+    }
+
+    char hostPort[80];
+    if (hostPortLen >= sizeof(hostPort)) hostPortLen = sizeof(hostPort) - 1;
+    memcpy(hostPort, p, hostPortLen);
+    hostPort[hostPortLen] = '\0';
+
+    char* colon = strchr(hostPort, ':');
+    if (colon) {
+        *colon = '\0';
+        parsedPort = (uint16_t)atoi(colon + 1);
+        if (parsedPort == 0) parsedPort = 80;
+    } else {
+        parsedPort = 80;
+    }
+
+    strncpy(parsedHost, hostPort, sizeof(parsedHost) - 1);
+    parsedHost[sizeof(parsedHost) - 1] = '\0';
+
+    return parsedHost[0] != '\0';
+}
+
+// Build Basic or Bearer Authorization header into stack buffer
+static void buildAuthHeader(char* dest, size_t maxLen) {
+    dest[0] = '\0';
+    if (http_password == nullptr || http_password[0] == '\0') return;
+
+    if (http_user == nullptr || http_user[0] == '\0' || strcasecmp_P(http_user, PSTR("token")) == 0) {
+        snprintf_P(dest, maxLen, PSTR("Authorization: Bearer %s\r\n"), http_password);
+    } else {
+        char rawCreds[128];
+        int rawLen = snprintf_P(rawCreds, sizeof(rawCreds), PSTR("%s:%s"), http_user, http_password);
+        if (rawLen > 0 && rawLen < (int)sizeof(rawCreds)) {
+            char b64Creds[180];
+            encodeBase64((const uint8_t*)rawCreds, (size_t)rawLen, b64Creds, sizeof(b64Creds));
+            snprintf_P(dest, maxLen, PSTR("Authorization: Basic %s\r\n"), b64Creds);
+        }
+    }
+}
+
+// Call once during setup when HTTP input mode is selected
+void setupHttpParser() {
+    if (httpRxBuf == nullptr) {
+        httpRxBuf = new char[HTTP_RX_MAX_SIZE];
+        if (httpRxBuf == nullptr) {
+            DEBUG_SERIAL.println(F("AsyncHTTP: Failed to allocate persistent RX buffer"));
+        }
+    }
+    resetRxBuffer();
+}
+
+// Call when switching away from HTTP mode at runtime to release RAM
+void resetHttpParser() {
+    if (asyncHttpClient != nullptr) {
+        asyncHttpClient->close(true);
+        delete asyncHttpClient;
+        asyncHttpClient = nullptr;
+    }
+    freeRxBuffer();
+    httpRequestInFlight = false;
+}
+
+void queryHTTP() {
+    // Safety timeout (5 seconds) in case the remote host stops responding
+    if (httpRequestInFlight) {
+        if (millis() - httpRequestStartTime > 5000) {
+            DEBUG_SERIAL.println(F("AsyncHTTP: Request timeout, aborting"));
+            if (asyncHttpClient != nullptr) {
+                asyncHttpClient->close(true);
+            }
+            resetRxBuffer();
+            httpRequestInFlight = false;
+        } else {
+            return;
+        }
+    }
+
+    if (!parseHttpUrl(http_server)) {
+        return;
+    }
+
+    // Ensure buffer is allocated even if setupHttpParser() wasn't called explicitly
+    if (httpRxBuf == nullptr) {
+        setupHttpParser();
+        if (httpRxBuf == nullptr) return;
+    }
+
+    if (asyncHttpClient == nullptr) {
+        asyncHttpClient = new AsyncClient();
+        if (asyncHttpClient == nullptr) {
+            DEBUG_SERIAL.println(F("AsyncHTTP: Failed to allocate AsyncClient"));
+            return;
+        }
+
+        asyncHttpClient->onConnect([](void* arg, AsyncClient* client) {
+            char authHeader[220];
+            buildAuthHeader(authHeader, sizeof(authHeader));
+
+            char reqBuf[HTTP_TX_MAX_SIZE];
+            int reqLen = snprintf_P(
+                reqBuf,
+                sizeof(reqBuf),
+                PSTR("GET %s HTTP/1.0\r\nHost: %s\r\n%sConnection: close\r\n\r\n"),
+                parsedPath,
+                parsedHost,
+                authHeader
+            );
+
+            if (reqLen > 0 && reqLen < (int)sizeof(reqBuf)) {
+                client->write(reqBuf, reqLen);
+            } else {
+                DEBUG_SERIAL.println(F("AsyncHTTP: Request header exceeds buffer size"));
+                client->close();
+            }
+        }, nullptr);
+
+        asyncHttpClient->onData([](void* arg, AsyncClient* client, void* data, size_t len) {
+            if (httpRxBuf == nullptr) return;
+
+            if (httpRxLen + len < HTTP_RX_MAX_SIZE - 1) {
+                memcpy(httpRxBuf + httpRxLen, data, len);
+                httpRxLen += len;
+                httpRxBuf[httpRxLen] = '\0';
+            } else {
+                DEBUG_SERIAL.println(F("AsyncHTTP: Receive buffer overflow"));
+            }
+        }, nullptr);
+
+        asyncHttpClient->onDisconnect([](void* arg, AsyncClient* client) {
+            if (httpRxBuf != nullptr && httpRxLen > 0) {
+                // Locate end of HTTP headers (\r\n\r\n)
+                char* bodyStart = strstr_P(httpRxBuf, PSTR("\r\n\r\n"));
+                if (bodyStart != nullptr) {
+                    if (strncmp_P(httpRxBuf, PSTR("HTTP/1."), 7) == 0 && strncmp_P(httpRxBuf + 9, PSTR("200"), 3) == 0) {
+                        char* payload = bodyStart + 4;
+                        char* jsonStart = strchr(payload, '{');
+                        if (jsonStart != nullptr) {
+                            JsonDocument json;
+                            DeserializationError err = deserializeJson(json, jsonStart);
+                            if (!err) {
+                                if (strcmp(power_path, "") != 0) {
+                                    setJsonPathPower(json);
+                                } else {
+                                    DEBUG_SERIAL.println(F("AsyncHTTP: No JSONPath for power data provided"));
+                                }
+                            } else {
+                                DEBUG_SERIAL.printf_P(PSTR("AsyncHTTP: JSON parse error: %s\r\n"), err.c_str());
+                            }
+                        } else {
+                            DEBUG_SERIAL.println(F("AsyncHTTP: No JSON object found in response"));
+                        }
+                    } else {
+                        DEBUG_SERIAL.println(F("AsyncHTTP: HTTP status != 200 OK"));
+                    }
+                }
+            }
+            resetRxBuffer();
+            httpRequestInFlight = false;
+        }, nullptr);
+
+        asyncHttpClient->onError([](void* arg, AsyncClient* client, int8_t error) {
+            DEBUG_SERIAL.printf_P(PSTR("AsyncHTTP: Connection error %d\r\n"), error);
+            resetRxBuffer();
+            httpRequestInFlight = false;
+        }, nullptr);
+    }
+
+    resetRxBuffer();
+    httpRequestInFlight = true;
+    httpRequestStartTime = millis();
+
+    if (!asyncHttpClient->connect(parsedHost, parsedPort)) {
+        DEBUG_SERIAL.println(F("AsyncHTTP: Failed to initiate connection"));
+        resetRxBuffer();
+        httpRequestInFlight = false;
+    }
 }

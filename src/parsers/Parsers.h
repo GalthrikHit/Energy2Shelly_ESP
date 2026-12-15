@@ -3,8 +3,9 @@
 
 #include <Arduino.h>
 
-bool pollingHttp();
 void queryHTTP();
+void setupHttpParser();
+void resetHttpParser();
 void mqtt_callback(char *topic, byte *payload, unsigned int length);
 void mqtt_reconnect();
 void parseSHRDZM();
