@@ -65,6 +65,7 @@ static AsyncWebServerResponse *beginGzipHtmlResponse(AsyncWebServerRequest *requ
   });
 
   response->addHeader("Content-Encoding", "gzip");
+  response->addHeader("Connection", "close"); // free up resources on the server side after sending the response
   return response;
 }
 
@@ -238,6 +239,7 @@ void setup(void)
     });
 
     response->addHeader("Content-Encoding", "gzip");
+    response->addHeader("Connection", "close"); // free up resources on the server side after sending the response
     request->send(response); 
   });
   server.on("/favicon.ico", AsyncWebRequestMethod::HTTP_GET, [](AsyncWebServerRequest *request)
@@ -271,6 +273,7 @@ void setup(void)
         
         return toCopy; 
     });
+    response->addHeader("Connection", "close");
     request->send(response); 
   });
 
@@ -324,12 +327,12 @@ void setup(void)
   });
   
   server.on("/update", AsyncWebRequestMethod::HTTP_GET, [](AsyncWebServerRequest *request){
-       if (isNotAuthorized(request)) { return request->requestAuthentication(); }
+       if (isNotAuthorized(request)) { return ; }
        request->send(beginGzipHtmlResponse(request, update_index_html, update_index_html_len));
   });
 
   server.on("/update", AsyncWebRequestMethod::HTTP_POST, [](AsyncWebServerRequest *request){
-    if (isNotAuthorized(request)) { return request->requestAuthentication(); }
+    if (isNotAuthorized(request)) { return ; }
       bool success = !Update.hasError();
     if (success) {
       AsyncWebServerResponse *response = beginGzipHtmlResponse(request, update_success_html, update_success_html_len);
@@ -344,7 +347,7 @@ void setup(void)
     }
   }, [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final){
     if (isNotAuthorized(request)) {
-      return request->requestAuthentication();
+      return ;
     }
     if (!index) {
       DEBUG_SERIAL.print(F("Update Started: "));
@@ -376,7 +379,7 @@ void setup(void)
 
   server.on("/json_config", AsyncWebRequestMethod::HTTP_GET, [](AsyncWebServerRequest *request) {
     if (isNotAuthorized(request)) {
-      return request->requestAuthentication();
+      return ;
      }
     if ((WiFi.getMode() == WIFI_AP_STA)||(WiFi.getMode()==WIFI_AP)) {
       String temp;
@@ -393,16 +396,14 @@ void setup(void)
 
   server.on("/reboot", AsyncWebRequestMethod::HTTP_POST, [](AsyncWebServerRequest *request) {
     if (isNotAuthorized(request)) {
-      return request->requestAuthentication();
+      return ;
     }
     request->send(200, "text/plain", FPSTR(UPDATE_SUCCESS_HTML));
     updateTimestamp=millis();
     shouldReboot=true;
   });
   server.on("/json_config", AsyncWebRequestMethod::HTTP_POST, [](AsyncWebServerRequest *request) {
-    if (isNotAuthorized(request)) {
-      request->send(401, "text/plain", "Unauthorized");
-      return;
+    if (isNotAuthorized(request)) {  return;
     }
     AsyncWebServerResponse *response = request->beginResponse(200, "application/json", "{\"status\":\"OK\"}");
     response->addHeader("Connection", "close");
@@ -498,6 +499,7 @@ void setup(void)
   wsConsole.onEvent(onWsEvent);
   server.addHandler(&webSocket);
   server.addHandler(&wsConsole);
+  DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");
   server.begin();
 
   // Set up RPC over UDP for Marstek users
@@ -618,6 +620,7 @@ void worker_loop(int currentMillis)
       }
       break;
     case input_type_enum::TIBBERPULSE:
+      pollTibberPulse();
       if (currentMillis - startMillis >= query_period_tibber_u32)
       {
         parseTibberPulse();
@@ -685,6 +688,7 @@ void loop()
   if (currentMillis - wsCleanupTimer >= 1000)
   {
     webSocket.cleanupClients();
+    wsConsole.cleanupClients();
     wsCleanupTimer = currentMillis;
   }
 
