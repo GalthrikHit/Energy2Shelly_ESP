@@ -15,25 +15,20 @@ SMA Multicast code is based on https://www.mikrocontroller.net/topic/559607
 Compile and flash for your microcontroller using [PlatformIO](https://platformio.org/)
 ## Option 2: Flash pre-compiled binary via browser 
 Connect your ESP to your PC using USB and follow the instructions on the [webflasher](https://therealmoeder.github.io/Energy2Shelly_ESP/)
+  
+![webflasher](./screenshots/screenshot_08.png)
   > [!NOTE]
   > If you have trouble connecting to your ESP32-S3 or C3, hold BOOT and press RESET once before starting webflasher.
-
-## Option 3: OTA update if you have previously installed Energy2Shelly
-Directly download a matching OTA-binary for your ESP device from the releases page and install the over-the-air update using WifiManager on your Energy2Shelly.<br>
-
+ 
 ### Reconfiguration & Software Updates
-After a successful initial setup, **WiFiManager no longer runs in Access Point (AP) mode**. You do not need to connect to a temporary Wi-Fi network anymore. Instead, the device is now available **locally within your home network**.
+After a successful initial setup, **Energy2Shelly no longer runs in Access Point (AP) mode**. You do not need to connect to a temporary Wi-Fi network anymore. Instead, the device is now available **locally within your home network**.
 
-To re-enter WiFiManager for updates or parameter changes:
-
-1. Make sure your computer or smartphone is connected to the **same home network** as the device.
-2. Navigate to `http://<your-device-ip>/update` to reboot the device into configuration mode. Webpage will reload in about 20s
-3. Once the system has restarted, you can:
-   * Use `http://<your-device-ip>/update` to perform an **OTA software update**. After OTA update, webpage will reload in about 20s
-   * Use the interface to **adjust parameters** and reconfigure your settings.
 
 > 💡 **Tip:** If the page does not appear or shows an error after the reboot, **refresh/reload your browser**  to force a clean reconnect.
 
+
+## Option 3: OTA
+You can download new firmwares from the homepage to your computer and perform with **update** an OTA update.
 
 ## Option 4: Factory reset, if everything went wrong
 Press 5 times reset button of the device within 60s. This will erase all configs and reboots in a fresh setup
@@ -43,9 +38,22 @@ Press 5 times reset button of the device within 60s. This will erase all configs
 #### 1. Power device and wait for a hotspot named "Energy2Shelly"
 #### 2. Connect to that hotspot
 #### 3. Enter wifi data using the captive portal or by opening http://192.168.4.1/
+Click on **Configure Parameters** and a list of local available networks is presented. If the correct one is not in the list, go back to home page and enter configure parameters again. Chose a network and enter the password. Device needs a reset.
+
+![wifi](./screenshots/screenshot_10.png)
+
 #### 4. Check if your device is visible in the WLAN. <code>http://IP-address</code><br>
+You can find the IP number in your router homepage or use **Scan Device IP** buttom from the [webflasher](https://therealmoeder.github.io/Energy2Shelly_ESP/). The guessed local subnetwork will be shown. If it is not properly detected, change the IP subnetwork to your needs. Then press **Scan local IPs**
+
+![scan](./screenshots/screenshot_09.png)
+
+Chose the new avaible device, press **Open**
+
+If **Scan Device IP** is not working properly it is very likely some security settings are causing it. Download [scan.html](https://therealmoeder.github.io/Energy2Shelly_ESP/scan.html) and store it on your local drive. Open from your local drive.
+
 #### 5. go to configuration page and enter the detailed configuration.
-     The device will ask for user and password. Default: empty. In configuration you can set a password. User name is not used; let it empty.
+
+The device will ask for user and password. Default: empty. In configuration you can set a password. User name is not used; let it empty.
 
   #### The following options are available:
   - <code>MQTT</code>
@@ -108,6 +116,10 @@ Press 5 times reset button of the device within 60s. This will erase all configs
     - If the meter sends them, voltage (`32.7.0`/`52.7.0`/`72.7.0`), current (`31.7.0`/`51.7.0`/`71.7.0`), apparent power (`29.7.0`/`49.7.0`/`69.7.0`) and frequency (`14.7.0`) are used as well (also for <code>TIBBERPULSE</code>). Missing values keep the defaults (230 V, 50 Hz, current and apparent power derived from the active power).
     - The console shows a hex dump of the first received bytes and statistics every 30s, which helps to find wrong baud rate or invert settings.
     - On ESP32 a hardware UART (`Serial1`) is used, on ESP8266 SoftwareSerial. A reboot is required after changing the settings.
+  - <code>Marstek CT002/003</code>
+    - Enter CT IP adress
+    - Enter CT MAC adress. Note: It is not the WiFi MAC adress. You must use your Marstek App and readout the MAC from device.
+      Lower cases only, without ":"
 
   #### Here are some sample generic HTTP query paths for common devices:
   - Fronius: <code>http://IP-address/solar_api/v1/GetMeterRealtimeData.cgi?Scope=System</code>

@@ -187,7 +187,7 @@ document.getElementById('rebootBtn').addEventListener('click', async () => {
                 input_type: {
                     label: "Input Type",
                     description: "Defines the type of input for the device.",
-                    options: ["NONE", "MQTT", "HTTP", "SMA", "SUNSPEC", "RCT", "SHRDZM", "TIBBERPULSE", "SMLSERIAL" ] 
+                    options: ["NONE", "MQTT", "HTTP", "SMA", "SUNSPEC", "RCT", "SHRDZM", "TIBBERPULSE", "SMLSERIAL", "MARSTEKCT00X" ] 
                 },
                 ntp_server: {
                     label: "NTP Server",
@@ -446,12 +446,12 @@ document.getElementById('rebootBtn').addEventListener('click', async () => {
                 tibber_user: {
                     label: "Tibber User",
                     max_length : 11,
-                    description: "Defaults to admin."
+                    description: "Bridge username (usually 'admin') — leave empty when using an API-Token."
                 },
                 tibber_password: {
                     label: "Tibber Password",
-                    max_length : 10,
-                    description: "As Printed on bridge device: xxxx-xxxx."
+                    max_length : 152,
+                    description: "Bridge admin password or local API-Token (Scope: full or auth + stream)."
                 },
                 tibber_nodeid: {
                     label: "Tibber Node ID",
@@ -532,14 +532,38 @@ document.getElementById('rebootBtn').addEventListener('click', async () => {
                     description: "The period in milliseconds for querying the HTTP server."
                 }              
             },
-   
+            marstek: {
+                _label: "Marstek Settings",
+                _description: "Settings related to Marstek communication.",
+                _show_if: ["MARSTEKCT00X"],
+                server_ip: {
+                    label: "Marstek CT IP]",
+                    max_length : 60,
+                    description: "The address of the Marstek server (e.g. 192.168.0.41)."
+                },
+                server_mac: {
+                    label: "Marstek CT MAC",
+                    max_length : 17,
+                    description: "The MAC address of the Marstek CT002/003 from APP, not Wifi or BT MAC, no colons (e.g. 24215axxxxxx)."
+                },
+                CT_type: {
+                    label: "Marstek CT Type",
+                    description: "The type of Marstek CT device (e.g., HME-4 for CT002 or HME-3 for CT003).",
+                    options: ["HME-4", "HME-3"]
+                },
+                query_period: {
+                    label: "Query Period (ms)",
+                    max_length : 26,
+                    description: "The period in milliseconds for querying the Marstek server."
+                }              
+            },   
             json: {
                 _label: "JSON Settings",
                 _description: "Settings related to JSON communication. (HTTP/MQTT)",
                 _show_if: ["HTTP", "MQTT"],
                 power_path: {
                     label: "Power Path",
-                    description: "The path to retrieve power data from the JSON server.",
+                    description: "The path to retrieve power data from the JSON server. (Write 'TRIPHASE' for three-phase data and use L1/L2/L3 paths below.)",
                     max_length : 60
                 },
                 pwr_export_path: {

@@ -1,6 +1,6 @@
 #include "Configuration.h"
 #include "../utils/utils.h"
-#include "../parsers/SunspecParser.h"
+#include "../parsers/Parsers.h"
 const char* configPath = "/config.json";
 unsigned long startMillis = 0;
 #ifdef ONA_ACTIVE
@@ -290,6 +290,12 @@ void interprete_parameters()
         load_filtered_parameters(filter);
         DEBUG_SERIAL.println(F("Enabling MQTT data input"));
         break;
+  case input_type_enum::MARSTEKCT00X:
+        filter["marstek"]=true;
+        load_filtered_parameters(filter);
+        initMarstekCT00XQueryPacket();
+        DEBUG_SERIAL.println(F("Enabling MARSTEKCT00X data input"));
+        break;
    case input_type_enum::NONE:
    default:
         DEBUG_SERIAL.println(F("None"));
@@ -518,6 +524,11 @@ void WifiManagerSetup(bool SW_update)
   init_parameters();
   filter["wifi"]=true; filter["shelly"]=true;
   load_filtered_parameters(filter); 
+
+#ifdef ESP32
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+#endif
+
   if (config_doc["wifi"]["ssid"] == "") // check for valid WiFi credentials, if not present, start config portal
   {
       DEBUG_SERIAL.println(F("No WiFi credentials found, starting config portal..."));
