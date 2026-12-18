@@ -124,56 +124,23 @@ public:
     }
 
     // Asynchronously processes and flushes queued log data to WebSocket clients
-    void handleQueue() {
-    // Discard buffered logs if no browser client is connected to save CPU cycles
-        if (wsConsole.count() == 0) {
-           if (head != tail) clearQueue();
-           return;
-        }
-
-        // Drain all complete lines as long as unread bytes exist and WebSocket buffers are free
-        while (head != tail && wsConsole.availableForWriteAll()) {
-            // Snapshot volatile indices and calculate contiguous readable bytes before wrap-around
-            size_t r = tail;
-            size_t w = head;
-            size_t lin = (w >= r) ? (w - r) : (QUEUE_SIZE - r);
-            size_t n = 0;
-            bool nl = false;
-
-            // Scan the contiguous linear segment for a newline terminator
-            for (size_t i = 0; i < lin; i++) {
-                n++;
-                if (queue[r + i] == '\n') {
-                    nl = true;
-                    break;
-                }
-            }
-
-            // If no newline was found in the linear segment, check the wrapped portion at index 0
-            if (!nl) {
-                // Calculate total unread bytes in the ring buffer (including wrapped data)
-                size_t tot = (w >= r) ? (w - r) : (QUEUE_SIZE - r + w);
-
-                // Continue scanning for a newline past the wrap-around boundary
-                for (size_t i = lin; i < tot; i++) {
-                    if (queue[(r + i) % QUEUE_SIZE] == '\n') {
-                        nl = true;
-                        break;
-                    }
-                }
-
-                // Wait if the line is still incomplete, unless buffer usage reaches >= 80% (prevents deadlocks on oversized lines)
-                if (!nl && tot < (QUEUE_SIZE * 8) / 10) break;
-
-                // Flush the entire linear chunk up to the array boundary; the remainder follows on the next iteration
-                n = lin;
-            }
-
-            // Dispatch the verified chunk directly from memory and advance the read pointer
-            wsConsole.textAll(&queue[r], n);
-            tail = (r + n) % QUEUE_SIZE;
-        }
+ void handleQueue() {
+  if (wsConsole.count() == 0) { if (head != tail) clearQueue(); return; }
+  while (head != tail && wsConsole.availableForWriteAll()) {
+    size_t r = tail, w = head, lin = (w >= r) ? (w - r) : (QUEUE_SIZE - r), lastNl = 0;
+    for (size_t i = 0; i < lin; i++) if (queue[r + i] == '\n') lastNl = i + 1;
+    size_t n = lastNl;
+    if (n == 0) {
+      size_t tot = (w >= r) ? (w - r) : (QUEUE_SIZE - r + w);
+      bool hasWrapNl = false;
+      for (size_t i = lin; i < tot; i++) if (queue[(r + i) % QUEUE_SIZE] == '\n') { hasWrapNl = true; break; }
+      if (!hasWrapNl && tot < (QUEUE_SIZE * 8) / 10) break;
+      n = lin;
     }
+    wsConsole.textAll(&queue[r], n);
+    tail = (r + n) % QUEUE_SIZE;
+  }
+}
 
 };
 #if DEBUG
