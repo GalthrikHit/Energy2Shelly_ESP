@@ -400,3 +400,24 @@ void getISO8601Time(char *buf, size_t size_buffer) {
 
     strftime(buf, size_buffer, "%Y-%m-%dT%H:%M:%SZ", &timeinfo);
 }
+
+
+void maskPasswords(JsonVariant variant) {
+    if (variant.is<JsonObject>()) {
+        for (JsonPair kv : variant.as<JsonObject>()) {
+            String key = kv.key().c_str();
+            key.toLowerCase();
+
+            if (key.indexOf("password") >= 0) {
+                kv.value().set("*");
+            } else {
+                maskPasswords(kv.value());
+            }
+        }
+    }
+    else if (variant.is<JsonArray>()) {
+        for (JsonVariant item : variant.as<JsonArray>()) {
+            maskPasswords(item);
+        }
+    }
+}

@@ -729,6 +729,7 @@ void loop()
     input_type_enum previous_input_type = current_input_type;
 
     interprete_parameters();
+    maskPasswords(config_doc.as<JsonVariant>());
     serializeJsonPretty(config_doc, DEBUG_SERIAL);
     DEBUG_SERIAL.println();   
     parametersUpdated = false;

@@ -2,6 +2,7 @@
 #define UTILS_H
 
 #include <Arduino.h>
+#include <ArduinoJson.h>
 
 enum class Energy2Shelly_ResetReason
 {
@@ -32,6 +33,7 @@ Energy2Shelly_ResetReason clear_rtc_power_on(void);
 
 String getISO8601Time();
 void getISO8601Time(char *buf, size_t size_buffer);
+void maskPasswords(JsonVariant variant);
 
 // to be tuned for ESP32 and ESP8266
 #if defined(ESP32)
